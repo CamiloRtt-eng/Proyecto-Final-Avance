@@ -1,3 +1,17 @@
+# Dataset y función cacheada para equivalencias_tabla.xlsx
+
+import streamlit as st
+import pandas as pd
+
+# Se eliminó la función y variable que guardaban equivalencias nuevas
+# Cargar equivalencias desde archivo Excel como DataFrame cacheado
+@st.cache_data
+def load_equivalencias_xlsx(path="equivalencias_tabla.xlsx"):
+    return pd.read_excel(path)
+
+# DataFrame de equivalencias para consulta global
+equivalencias_df = load_equivalencias_xlsx()
+st.write("Columnas de equivalencias_tabla.xlsx:", equivalencias_df.columns.tolist())
 import json
 # Streamlit App: Gestión de Denuncias con Gemini
 
@@ -25,13 +39,6 @@ def load_csv(path):
 legal_df = load_xlsx("DELITOS Y PENAS CLASIFICADAS.xlsx")
 fiscalia_df = load_csv("BASE_DATOS_FISCALIA.csv")
 
-# Función para cargar equivalencias de delitos desde JSON
-def load_equivalencias(path="equivalencias_delitos.json"):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-# Cargar equivalencias para consulta global
-equivalencias_delitos = load_equivalencias()
 
 # --- 2. Interfaz de Usuario y Formulario ---
 # Mostrar columnas disponibles en la tabla legal para depuración
@@ -134,58 +141,84 @@ if 'eliminar' in locals() and eliminar:
     else:
         st.info("No hay denuncias para borrar.")
 
+# --- Configuración interna de modelo de lenguaje Gemini y prompt ---
+modelo_seleccionado = "gemini-pro"
+prompt_usuario = (
+    "Busca una palabra clave, una frase o conjugacion dentro de la columna Términos Equivalentes que esta en el dataset equivalencias_tabla.xlsx, "
+    "despues debera comparar la palabra, frase o conjugacion con la columna Articulo dentro del dataset DELITOS Y PENAS CLASIFICADAS.xlsx, "
+    "despues de esto el articulo detectado, debe mostrarse en el apartado Clasificación Legal del streamlit, donde mostrara el Delito, el Articulo, La Pena y la Multa."
+)
 # --- 3. Lógica de Análisis y Clasificación ---
 def gemini_identifica_delitos(texto):
-    # Aquí iría la llamada real a Gemini API
-    # Simulación mejorada: detecta palabras clave en el texto
+    # Extrae palabras/frases clave desde la denuncia y valida equivalencias
+    import re
     texto_lower = texto.lower()
     delitos_detectados = []
-    # Usar equivalencias_delitos cargado desde el JSON
-    for articulo, frases in equivalencias_delitos.items():
-        for frase in frases:
-            if frase.lower() in texto_lower:
-                delitos_detectados.append(articulo)
-                break  # Solo una coincidencia por artículo es suficiente
-    # Eliminar duplicados
-    delitos_detectados = list(set(delitos_detectados))
+    for idx, row in equivalencias_df.iterrows():
+        termino_equivalente = str(row['Términos Equivalentes']).lower()
+        # Buscar coincidencia exacta o parcial (palabra clave o conjugación)
+        if ' ' in termino_equivalente:
+            if termino_equivalente in texto_lower:
+                delitos_detectados.append(termino_equivalente)
+        else:
+            if re.search(rf"\b{re.escape(termino_equivalente)}[a-záéíóúü]*\b", texto_lower):
+                delitos_detectados.append(termino_equivalente)
     return delitos_detectados
 
-def clasifica_delitos(delitos, legal_df):
+def clasifica_delitos(delitos, equivalencias_df, legal_df):
     resultados = []
-    # Diccionario de equivalencias
-    for delito in delitos:
-        # Buscar coincidencia exacta del artículo en el DataFrame
-        match = legal_df[legal_df["Articulo"].astype(str).str.lower() == delito.lower()]
-        if not match.empty:
-            pena = match.iloc[0]["Pena Prision"] if "Pena Prision" in match.columns and pd.notna(match.iloc[0]["Pena Prision"]) else "No Aplica"
-            multa = match.iloc[0]["Multa"] if "Multa" in match.columns and pd.notna(match.iloc[0]["Multa"]) else "No Aplica"
-            articulo = match.iloc[0]["Articulo"]
-            resultados.append({
-                "Delito": delito,
-                "Pena Prision": pena,
-                "Multa": multa,
-                "Articulo": articulo
-            })
+    for frase in delitos:
+        # Buscar el artículo legal correspondiente al término equivalente
+        fila_equiv = equivalencias_df[equivalencias_df['Términos Equivalentes'].str.lower() == frase.lower()]
+        if not fila_equiv.empty:
+            articulo = str(fila_equiv.iloc[0]['Artículo Legal'])
+            # Buscar información legal en el archivo de artículos
+            match = legal_df[legal_df['Articulo'].astype(str).str.lower() == articulo.lower()]
+            if not match.empty:
+                pena = match.iloc[0]["Pena Prision"] if "Pena Prision" in match.columns and pd.notna(match.iloc[0]["Pena Prision"]) else "No Aplica"
+                multa = match.iloc[0]["Multa"] if "Multa" in match.columns and pd.notna(match.iloc[0]["Multa"]) else "No Aplica"
+                articulo_excel = match.iloc[0]["Articulo"]
+                resultados.append({
+                    "Frase Detectada": frase,
+                    "Articulo": articulo_excel,
+                    "Pena Prision": pena,
+                    "Multa": multa
+                })
+            else:
+                resultados.append({
+                    "Frase Detectada": frase,
+                    "Articulo": articulo,
+                    "Pena Prision": "No Aplica",
+                    "Multa": "No Aplica"
+                })
         else:
             resultados.append({
-                "Delito": delito,
+                "Frase Detectada": frase,
+                "Articulo": "No encontrado",
                 "Pena Prision": "No Aplica",
-                "Multa": "No Aplica",
-                "Articulo": "No encontrado"
+                "Multa": "No Aplica"
             })
     return resultados
 
+
 if submitted and contenido:
     st.info("Analizando denuncia con Gemini...")
-    delitos_detectados = gemini_identifica_delitos(contenido)
-    st.success(f"Delitos identificados: {', '.join(delitos_detectados)}")
-    clasificacion = clasifica_delitos(delitos_detectados, legal_df)
+    frases_detectadas = gemini_identifica_delitos(contenido)
+    if frases_detectadas:
+        st.success(f"Frases clave detectadas: {', '.join(frases_detectadas)}")
+    else:
+        st.warning("No se detectaron frases clave ni delitos en la denuncia.")
+    clasificacion = clasifica_delitos(frases_detectadas, equivalencias_df, legal_df)
     st.write("### Clasificación Legal")
-    st.dataframe(pd.DataFrame(clasificacion))
+    if clasificacion:
+        st.dataframe(pd.DataFrame(clasificacion))
+    else:
+        st.info("No se pudo clasificar legalmente la denuncia. Revise el texto o las equivalencias.")
 
     # --- 4. Almacenamiento Persistente ---
     # Usar Articulo como Delito
-    articulos = [c["Articulos"] if "Articulos" in c else c.get("Articulos","") for c in clasificacion]
+    articulos = [c["Articulo"] if "Articulo" in c else c.get("Articulo","") for c in clasificacion]
+    frases = [c["Frase Detectada"] if "Frase Detectada" in c else "" for c in clasificacion]
     penas = [c["Pena Prision"] if "Pena Prision" in c else "No Aplica" for c in clasificacion]
     multas = [c["Multa"] if "Multa" in c else "No Aplica" for c in clasificacion]
     registro = {
@@ -202,7 +235,7 @@ if submitted and contenido:
         "Nombre de la Víctima": victima_nombre,
         "Documento de Identidad de la Víctima": victima_doc,
         "Correo de la Víctima": victima_email,
-        "Delitos": ", ".join(articulos),
+        "Frases Detectadas": ", ".join(frases),
         "Articulo": ", ".join(articulos),
         "Pena Prision": ", ".join(penas),
         "Multa": ", ".join(multas),
@@ -219,7 +252,7 @@ if submitted and contenido:
     # Reordenar y renombrar columnas para la consulta
     columnas_orden = [
         "Fecha", "Departamento", "Ciudad", "Localidad", "Tipo de arma", "Contenido", "Nombre del Indiciado", "Documento de Identidad", "Correo del Indiciado", "Rol",
-        "Nombre de la Víctima", "Documento de Identidad de la Víctima", "Correo de la Víctima", "Delitos", "Articulo", "Pena Prision", "Multa", "Clasificacion"
+        "Nombre de la Víctima", "Documento de Identidad de la Víctima", "Correo de la Víctima", "Frases Detectadas", "Articulo", "Pena Prision", "Multa", "Clasificacion"
     ]
     df = df[columnas_orden]
     df.to_excel(file_path, index=False)
