@@ -1,0 +1,6 @@
+
+adicionalmente ayudame a que gemini registre palabras clave y conjugaciones de las palabras dentro de la columna "Articulo" del archivo "DELITOS Y PENAS CLASIFICADAS.xlsx" y las almacene para futuros registros
+
+ahora ayudame en que toda esta logica aplicada a gemini se use para la Clasificacion legal
+
+dentro de la clasificacion legal disminuye un poco el tamaño de la letra para que se muestre mejor

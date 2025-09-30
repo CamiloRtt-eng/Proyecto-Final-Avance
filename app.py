@@ -1,3 +1,4 @@
+import json
 # Streamlit App: Gestión de Denuncias con Gemini
 
 import streamlit as st
@@ -23,6 +24,14 @@ def load_csv(path):
 # Cargar datasets
 legal_df = load_xlsx("DELITOS Y PENAS CLASIFICADAS.xlsx")
 fiscalia_df = load_csv("BASE_DATOS_FISCALIA.csv")
+
+# Función para cargar equivalencias de delitos desde JSON
+def load_equivalencias(path="equivalencias_delitos.json"):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+# Cargar equivalencias para consulta global
+equivalencias_delitos = load_equivalencias()
 
 # --- 2. Interfaz de Usuario y Formulario ---
 # Mostrar columnas disponibles en la tabla legal para depuración
@@ -131,27 +140,12 @@ def gemini_identifica_delitos(texto):
     # Simulación mejorada: detecta palabras clave en el texto
     texto_lower = texto.lower()
     delitos_detectados = []
-    equivalencias = {
-        "robo": "Hurto",
-        "robaron": "Hurto",
-        "atracaron": "Hurto",
-        "hurto": "Hurto",
-        "asaltaron": "Hurto",
-        "amenaza": "Amenazas",
-        "amenazaron": "Amenazas",
-        "intimidación": "Amenazas"
-    }
-    # Buscar coincidencias con todos los artículos
-    articulos_unicos = legal_df["Articulo"].dropna().unique()
-    for articulo in articulos_unicos:
-        articulo_lower = str(articulo).lower()
-        # Si el artículo o alguna equivalencia aparece en el texto, lo detecta
-        if articulo_lower in texto_lower:
-            delitos_detectados.append(articulo)
-        else:
-            for palabra, equiv in equivalencias.items():
-                if palabra in texto_lower and equiv.lower() in articulo_lower:
-                    delitos_detectados.append(articulo)
+    # Usar equivalencias_delitos cargado desde el JSON
+    for articulo, frases in equivalencias_delitos.items():
+        for frase in frases:
+            if frase.lower() in texto_lower:
+                delitos_detectados.append(articulo)
+                break  # Solo una coincidencia por artículo es suficiente
     # Eliminar duplicados
     delitos_detectados = list(set(delitos_detectados))
     return delitos_detectados
@@ -159,23 +153,9 @@ def gemini_identifica_delitos(texto):
 def clasifica_delitos(delitos, legal_df):
     resultados = []
     # Diccionario de equivalencias
-    equivalencias = {
-        "robo": "Hurto",
-        "robaron": "Hurto",
-        "atracaron": "Hurto",
-        "hurto": "Hurto",
-        "asaltaron": "Hurto",
-        "amenaza": "Amenazas",
-        "amenazaron": "Amenazas",
-        "intimidación": "Amenazas"
-    }
     for delito in delitos:
-        delito_buscar = equivalencias.get(delito.lower(), delito)
-        # Buscar por similitud en la columna 'Articulos'
-        match = legal_df[legal_df["Articulo"].astype(str).str.lower().str.contains(delito_buscar.lower(), na=False)]
-        if match.empty:
-            # Si no hay coincidencia exacta, buscar por similitud (palabra incluida)
-            match = legal_df[legal_df["Articulo"].astype(str).str.lower().apply(lambda x: any(word in x for word in delito_buscar.lower().split()))]
+        # Buscar coincidencia exacta del artículo en el DataFrame
+        match = legal_df[legal_df["Articulo"].astype(str).str.lower() == delito.lower()]
         if not match.empty:
             pena = match.iloc[0]["Pena Prision"] if "Pena Prision" in match.columns and pd.notna(match.iloc[0]["Pena Prision"]) else "No Aplica"
             multa = match.iloc[0]["Multa"] if "Multa" in match.columns and pd.notna(match.iloc[0]["Multa"]) else "No Aplica"
